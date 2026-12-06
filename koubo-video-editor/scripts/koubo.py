@@ -322,7 +322,7 @@ def _topics_of(text):
     return [t for t, kws in TOPIC_LEX if any(k in n for k in kws)]
 
 
-def _layer_analysis(units, target_max):
+def _layer_analysis(units, target_max, speed=1.0):
     """给每句打 L1-L4 分层标签并算删减预算。L1=论点骨架(必保) L2=支撑证据 L3=可删冗余 L4=枝节"""
     import difflib
     total = sum(u["dur"] for u in units)
@@ -370,9 +370,11 @@ def _layer_analysis(units, target_max):
                    share=round(sum(x["dur"] for x in v) / max(total, 1e-6), 3),
                    at=[x["src_start"] for x in v]) for t, v in tops.items()]
     topics.sort(key=lambda x: -x["sec"])
-    budget = dict(source=round(total, 1), target_max=target_max,
-                  cut_need=round(max(0.0, total - target_max), 1),
-                  cut_ratio=round(max(0.0, total - target_max) / max(total, 1e-6), 3),
+    # 注意：target_max 是"成片"秒数，原声要乘语速才可比——否则缺口会被高估
+    allow_src = target_max * max(speed, 1e-6)
+    budget = dict(source=round(total, 1), target_max=target_max, allow_src=round(allow_src, 1),
+                  cut_need=round(max(0.0, total - allow_src), 1),
+                  cut_ratio=round(max(0.0, total - allow_src) / max(total, 1e-6), 3),
                   counts={k: sum(1 for x in out if x["layer"] == k) for k in ("L1", "L2", "L3", "L4")},
                   topics=topics[:8])
     return out, budget
@@ -439,7 +441,7 @@ def _recalc(plan):
 def _finish_plan(plan, units, platform, a, out, md):
     """分层 → 时长预算 → 强调注入 → 落盘 + 人读报告"""
     target_max = a.target_max or platform["target_max"]
-    layers, budget = _layer_analysis(units, target_max)
+    layers, budget = _layer_analysis(units, target_max, plan.get('speed', 1.0))
     plan["layers"] = layers
     plan["budget"] = budget
     # 把 layer 写回 sentences，供 _inject_emphasis 使用（注入后再按 keep_sentences 决定是否落盘）
@@ -545,7 +547,7 @@ def cmd_plan(a):
                     meta=dict(topic="", kicker="", line1="", line2="", question1="", question2="", titles=[]))
         if a.auto_trim:
             tgt = a.target_max or platform["target_max"]
-            pre_layers, _b = _layer_analysis(units, tgt)
+            pre_layers, _b = _layer_analysis(units, tgt, a.speed)
             keep_idx, stat = _auto_trim(pre_layers, tgt, a.speed)
             units = [u for u in units if u["idx"] in keep_idx]
             plan["trim"] = stat
